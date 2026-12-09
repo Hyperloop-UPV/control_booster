@@ -1,0 +1,25 @@
+VERIFICACION DEL PAQUETE
+========================
+Fecha: 23-11-2026.
+
+REALIZADO
+- Revision estatica del XML/Stateflow del SLX adjunto y de los cuatro scripts.
+- Revisión independiente de evaluador, escenarios, ranking e instrumentacion.
+- MISS_HIT mh_lint: 26 archivos MATLAB nuevos, sin errores de sintaxis/lint.
+- Comprobacion independiente de llamadas br_* y de los SID usados del original.
+- Comprobacion numerica de presupuesto y cota binomial (0/300 al 95%).
+- Integridad ZIP y copia de SLX original byte por byte.
+
+INCLUIDO, PERO NO EJECUTADO EN ESTE ENTORNO
+- tests/prueba_metricas.m: limites, recorrido, 50%, retencion, picos, mallas.
+- tests/prueba_escenarios.m: LHS/IID, rangos, semillas, correlaciones, fallos.
+- tests/prueba_seleccion.m: restricciones/ranking, columnas, cota binomial.
+- br_demo.m: campana con trazas artificiales para probar flujo informatico.
+
+NO REALIZADO
+- Compilacion o ejecucion MATLAB/Simulink (runtime no disponible).
+- Simulacion de la planta real del booster (faltan parametros/LUT).
+- Calculo de ganancias recomendadas, certificacion de robustez o seguridad.
+- Ensayos fisicos o validacion del estimador angular/inversor.
+
+No confundir pruebas de software sinteticas con pruebas de control del motor.

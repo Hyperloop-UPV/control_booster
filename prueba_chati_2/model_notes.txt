@@ -1,0 +1,161 @@
+AUDITORIA DEL MODELO ADJUNTO PROTOTIPO1(4).slx
+================================================
+Inspeccion estatica de XML/Stateflow; no simulacion MATLAB/Simulink.
+
+Hallazgos comprobados
+---------------------
+1. ESTIMACION/Iabc conecta directamente con IABC_MED. sensor corriente esta
+   construido pero no participa en la realimentacion.
+2. POD/POS_REAL conecta a entrada 2 pos_REAL de ESTIMACION; el SICK esta
+   internamente montado pero desconectado a ese nivel. CONTROLADOR recibe
+   POD/VEL_REAL directamente.
+3. FIR e IIR existen sin conexion. Alfa-beta recibe alpha y beta, pero le
+   faltan x_med y Ts. El subsistema filtros puentea In1 -> Out1.
+4. CONTROLADOR/CLARKE Y PARK/CLARCK calcula i_bheta y devuelve i_beta, variable
+   no definida. Debe corregirse antes de compilar.
+5. Las variables efectivas son Resistencia, INDUC y m. En estudio(1).m,
+   Inductancia y Masa NO son los nombres de los parametros de esta planta.
+   angulo/velocidad tampoco modifican condiciones iniciales por declararlos.
+6. PI corrientes y velocidad continuos. Saturaciones individuales dq 0..100.
+   El limitador vectorial tiene Vmax=424.3 fijo en MATLAB Function.
+7. El modelo electrico es RL por fase. Ld/Lq no gobiernan los bloques actuales;
+   no simular incertidumbre en Ld/Lq creyendo que afecta a esta version.
+8. LUT fuerza es una matriz de demostracion 3x3x2. Sus entradas son, en orden,
+   fraccion polar, magnitud de corriente, fase de corriente. Drag usa velocidad
+   y entrehierro. Deben confirmar unidades, ejes y extrapolacion de tablas.
+9. Geometria usa mod(x/0.096,2)*pi. El 0.096 esta fijo; confirmar si representa
+   el paso de polo N-S. El adaptador no afirma que ese periodo sea correcto.
+10. La fase de corriente que alimenta la LUT procede del CONTROLADOR. Una vez
+    se conectan sensores esa fase seria medida, mientras que la fuerza fisica
+    debe calcularse con corrientes reales de planta.
+11. En datos_bancada.m, V_ADC_min/max y paso_cuantizacion_I tienen comentarios
+    en A, pero actualmente se aplican sobre tensiones: unidades V.
+12. N_EMS=1 aparece en parametros pero no hay multiplicacion activa por N_EMS;
+    el subsistema numero EMS pasa F_LSM directo. No variar N_EMS sin ampliar.
+
+Cambios que realiza br_preparar_modelo en una copia
+--------------------------------------------------
+- Corrige typo i_beta; conecta las ramas sensores y filtros si connect_measured.
+- Anade selector 0 sin filtro,1 FIR,2 IIR,3 alfa-beta con posicion independiente.
+- Introduce v0 y x0_model en condiciones iniciales de integradores mecanicos.
+- Parametriza limites ±BR_VDQ_LIMIT y referencia iq BR_IQ_MIN/MAX; sustituye
+  limitador vectorial fijo por el mismo calculo con limite configurable.
+- Registra tension dq anterior a los limites individuales y posterior al
+  limitador conjunto. Posterior significa orden equivalente aplicada a RL;
+  NO es tension conmutada medida en un inversor ya que aun no existe inversor.
+- Crea rama de evaluacion Clarke/Park alimentada por iabc reales y angulo
+  geometrico real. Separa error real del lazo y error de sensor.
+- Deriva fase real de esa rama para la LUT de fuerza; los errores del sensor
+  afectan al controlador, no falsean directamente la fisica de la tabla.
+- Inyecta fallos en corriente reconstruida (A) y velocidad seleccionada (m/s).
+- Discretizacion optativa (Euler atras). Antiwindup optativo mediante tracking
+  del vector dq limitado y de iq limitada. Kt=mult*Ki/Kp es solo un punto de
+  partida. Ambas opciones documentadas, no consideradas validacion.
+- Mantiene el angulo ideal en el controlador. El estimador de angulo pendiente
+  no se anade por detras del usuario ni se declara validado.
+- No cambia tablas ni unidades fisicas por suposicion. ready_confirmed=false
+  bloquea ejecucion hasta que el usuario aporte datos y revise la planta.
+
+Semantica de fallos temporales
+------------------------------
+scenario.fault es array structs, cada elemento channel current/speed,
+type bias/scale/dropout/stuck/delay, start y duration en segundos.
+La activacion se redondea al siguiente instante de muestreo del canal.
+- bias: suma magnitude A (corriente) o m/s (velocidad).
+- scale: multiplica por factor.
+- dropout: sustituye por magnitude; cero significa perdida a cero. No es
+  una implementacion de proteccion ni equivale a un bus de datos ausente.
+- stuck: congela el ultimo valor disponible anterior a activacion.
+- delay: retrasa ceil(magnitude/Ts) muestras; magnitude en segundos.
+Los fallos se pueden acumular. Orden: delay -> scale -> bias -> stuck -> dropout.
+Por tanto dropout domina la medida durante su ventana y es correcto no ver
+el bias simultaneo mientras la salida esta sustituida.
+Esta version admite un evento de cada tipo/canal por escenario; rechaza un
+segundo evento en vez de ignorarlo. Para current se admite escalar o vector
+por fase; para speed, escalar. Retardo comun a las fases.
+Buffer configurable fault_max_samples; limite validado, no wrap silencioso.
+Antes del primer dato se usa el primer valor como prehistoria. Los fallos no
+representan cobertura de todas las averias posibles de potencia o proteccion.
+
+Calidad de datos y limites
+--------------------------
+br_extraer conserva mallas originales y timestamps duplicados. No extrapola
+ni reduce todos los canales a la frecuencia de velocidad. Los picos deben
+comprobarse en iabc originales y tensiones originales; el evaluador gestiona
+integracion temporal aparte. Aun asi puede haber picos entre pasos no
+registrados: configurar max_step y revisar convergencia cuando haya planta.
+BR_VDQ_LIMIT mide modulo en coordenadas dq, no Vdc. BR_IQ_MAX/MIN no son los
+ratings de sensores Hall ni sustituyen el limite de corriente fisica por fase.
+Un sag se modela variando BR_VDQ_LIMIT, y el limite absoluto de seguridad puede
+permanecer en cfg.limits.voltage_dq. Ningun resultado demuestra estabilidad
+formal ni seguridad del hardware.
+
+API MATLAB utilizada (documentacion oficial)
+---------------------------------------------
+https://www.mathworks.com/help/simulink/slref/signalproperties.html
+https://www.mathworks.com/help/simulink/slref/simulink.simulationinput.html
+https://www.mathworks.com/help/simulink/slref/pidcontroller.html
+
+Parametrizacion opcional de tablas (parameterize_luts=true)
+----------------------------------------------------------
+BR_FORCE_TABLE: dimensiones [numel(FP),numel(I),numel(PHASE)].
+BR_FORCE_FP: fraccion polar, debe cubrir [0,2] para la formula actual.
+BR_FORCE_I: magnitud real de corriente utilizada por la tabla [A].
+BR_FORCE_PHASE: fase de corriente en radianes, cubrir [0,2*pi].
+BR_DRAG_TABLE: dimensiones [numel(V),numel(GAP)].
+BR_DRAG_V: velocidad [m/s], confirmar conversion si datos vienen km/h.
+BR_DRAG_GAP: entrehierro en misma unidad que variable airgap (confirmar mm).
+BR_GEOMETRY_DENOMINATOR: sustituye el 0.096 fijo conservando la ecuacion
+pi*mod(x/denominador,2). No denominarlo periodo electrico sin confirmar.
+Las LUT se configuran con error si entrada fuera de rango; no extrapolar
+silenciosamente una fuerza de una region no caracterizada durante stress.
+Si las tablas reales tienen otra simetria/convenio, adaptar geometria y
+coordenadas en extra_prepare y revisar auditoria antes de simular.
+
+Version de instrumentacion y rendimiento
+----------------------------------------
+UserData.instr_config conserva opciones discretize, antiwindup,
+connect_measured, parameterize_luts, fault_max_samples, tracking_multiplier
+e identidad extra_prepare. Si cambian, generar una nueva copia en otra
+carpeta; auditoria rechaza reutilizar una copia con otra configuracion.
+FastRestart=true se rechaza explicitamente en esta version. Los cambios
+estructurales de Ts/ventanas/buffers requieren tratamiento aparte antes de
+reutilizar compilaciones. La auditoria se almacena en memoria mientras cfg,
+archivo del modelo y estado Dirty no cambien, evitando escanear bloques por
+cada ensayo. No se duplican las LUT en los metadatos de cada corrida.
+BR_THETA_ERROR (rad, nominal0) permite estudiar desalineacion de Park sin
+haber construido todavia el estimador. Se aplica solo al controlador; no
+contamina el angulo diagnostico real ni la LUT fisica.
+
+Datos iniciales
+---------------
+Con v0>0, los filtros/contador nacen en cero y hay un transitorio de latencia.
+Si el sensor lleva tiempo operativo antes de entrar en el booster, simular
+prehistoria/warm-up antes de eval.x_start en vez de confundir ese transitorio
+con condiciones reales ya establecidas. La evaluacion empieza en x_start;
+x0_model y x0_sick cumplen papeles diferentes y deben ser coherentes.
+
+Verificacion de software realizada
+----------------------------------
+MISS_HIT mh_lint analizo br_preparar_modelo.m, br_auditar_modelo.m,
+br_extraer.m y br_simular.m sin errores de sintaxis/lint.
+La compilacion y ejecucion de Simulink NO se han realizado: este entorno no
+incluye MATLAB/Simulink y las tablas/parametros reales siguen pendientes.
+
+Parada al finalizar recorrido
+-----------------------------
+stop_at_exit=true crea comparador x_real >= BR_X_END y Stop Simulation.
+BR_X_END se recalcula como cfg.eval.x_start+cfg.eval.length. StopTime queda
+como horizonte maximo para casos que no alcanzan el extremo. El evaluador
+interpola la frontera utilizando la muestra del cruce. Esta opcion forma
+parte del snapshot de instrumentacion: cambiarla requiere nueva copia.
+Tracking Ki/Kp rechaza ganancias proporcionales cero antes de dividir.
+
+Cobertura final de senales constantes y ZOH
+-------------------------------------------
+br_extraer no extrapola linealmente ni remuestrea globalmente. Campos
+declarados en cfg.logging.hold_to_end mantienen su ultimo valor hasta el
+tiempo final registrado de x: es la retencion propia de Constant/ZOH, no
+una medicion nueva. info.held_to_end enumera los campos extendidos. Cuando
+model.discretize=true se incluyen vdq_pre,vdq_apl,iqref. Las corrientes iabc
+reales NO se extienden por este mecanismo; la cobertura ausente falla.

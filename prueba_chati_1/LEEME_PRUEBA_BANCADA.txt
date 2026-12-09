@@ -1,0 +1,46 @@
+PRUEBA FUNCIONAL DEL BOOSTER (DATOS TOTALMENTE FICTICIOS)
+================================================================
+Archivos:
+- PROTOTIPO1_TEST_SIN_ESTIMACION.slx: copia del modelo sin ESTIMACION.
+- datos_bancada_TEST.m: todas las variables y ambas tablas ficticias.
+- ejecutar_prueba_bancada.m: carga variables y abre el modelo de prueba.
+
+PASOS
+1. Guardar los tres archivos en la misma carpeta.
+2. En MATLAB, abrir esa carpeta como directorio de trabajo.
+3. Ejecutar: ejecutar_prueba_bancada
+4. El modelo se abre y se simula automaticamente hasta t=0.25 s.
+   Si falla, MATLAB mostrara el error para diagnosticarlo.
+5. Observar: iabc / id / iq; F_LSM; aceleracion; velocidad; posicion.
+   Usar Scopes o activar Signal Logging si es necesario.
+6. No ejecutar simulaciones_variables(2).m despues de cargar los datos
+   porque contiene clearvars y eliminaria las variables de prueba.
+
+MODIFICACIONES EN EL .SLX DE PRUEBA, NO EN EL ORIGINAL:
+- Bypass real de ESTIMACION: PLANTA.Iabc -> CONTROLADOR.Iabc.
+- En CLARKE se corrige el identificador i_bheta por i_beta.
+- Los dos PI de corriente admiten tension negativa (minimo -100 V).
+- Limite de norma de tension dq: 48/sqrt(3)=27.71 V, SUPUESTO SVPWM.
+- Integrador de velocidad del POD usa v0=0.5 m/s.
+- FUERZA: LUT 3-D por FP, Imax, fase de corriente (en ese orden).
+- FUERZA DRAG: LUT 2-D por velocidad (m/s), airgap (mm).
+- En 'numero EMS' se multiplica fuerza por (posicion<0.5 m), para
+  cortar la fuerza al abandonar el booster de prueba.
+
+ATENCION: PARAMETROS SIN VALIDACION ELECTROMAGNETICA.
+- La fuerza se ha definido como 5.5*I_pico*sin(theta_i-theta_e).
+- theta_e=pi*FP supone que 0.096 m corresponde a N->S; N->N=0.192 m.
+- La tabla drag es una resistencia equivalente inventada.
+- El modelo electrico original solo tiene una planta RL y omite
+  fuerza contraelectromotriz, acoplamientos y saturacion magnetica.
+- No constituye una validacion de rendimiento ni de estabilidad real.
+- No se ha ejecutado MATLAB/Simulink en este entorno; se verificaron
+  estructura XML, integridad del archivo y dimensiones de las tablas.
+
+CRITERIO DE GANANCIAS
+- PI corriente d/q: RL ficticio con R=0.40 ohm, L=2 mH, fc=50 Hz.
+- Kp=L*2*pi*50=0.6283, Ki=R*2*pi*50=125.66.
+- Lazo cerrado ideal: tau=3.18 ms; t_subida 10-90%=7.0 ms; t_est 2%=12.45 ms.
+- PI velocidad: Kp=30 y Ki=45 son HEURISTICOS; no se eligio un tiempo de respuesta.
+- Modelo lineal mecanico sin saturacion: polos aproximados -1.71 y -12.04 s^-1.
+- Por tanto, las ganancias de velocidad NO se han validado para el tramo de 0.5 m.

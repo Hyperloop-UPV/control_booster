@@ -1,0 +1,412 @@
+BOOSTER HYPERLOOP — BUSQUEDA DE PI, COSTE Y ROBUSTEZ
+Version 2.0 | 23 de noviembre de 2026
+=================================================
+
+1. QUE RECIBES Y QUE ESTA PENDIENTE
+---------------------------------
+Este paquete implementa una campana de busqueda acotada de las seis ganancias
+PI, comparacion de cuatro modos de velocidad (cruda/FIR/IIR/alfa-beta),
+seleccion por restricciones y robustez, Monte Carlo independiente y ensayos
+de errores graves acumulados. Se integra con PROTOTIPO1(4).slx mediante una
+COPIA instrumentada. No modifica el adjunto original.
+
+La logica esta desarrollada; NO se han obtenido ganancias validas del motor.
+Faltan parametros, LUT y criterios cuantitativos que aparecen como NaN o [].
+Tampoco se ha compilado ni ejecutado MATLAB/Simulink en este entorno. Se ha
+realizado inspeccion del SLX, revision del codigo y comprobacion de sintaxis.
+Las pruebas sinteticas se incluyen para ejecutarlas en MATLAB. No son
+validacion fisica del booster, aunque lleguen a pasar todas.
+
+No hace falta calcular aun el estimador de angulo para preparar este codigo.
+La version actual usa el angulo geometrico ideal de planta, con un error
+configurable BR_THETA_ERROR solo en el FOC. Los resultados futuros seran
+condicionales a ese supuesto hasta incorporar el estimador real.
+
+Requisitos: MATLAB y Simulink para la planta; MATLAB basico para el generador
+de escenarios, coste, ranking y demo. No se necesita Optimization Toolbox ni
+Statistics and Machine Learning Toolbox. La planta y bloques de tu archivo
+pueden tener sus propias dependencias. Modelo original guardado con R2026a.
+
+2. PRIMEROS PASOS
+----------------
+1) Descomprime todo en una carpeta y manten los subdirectorios.
+2) Abre esa carpeta en MATLAB y ejecuta INICIAR_AQUI.m.
+   Solo presenta el plan computacional y la lista de datos pendientes.
+3) Edita br_configurar.m. Rellena los valores fisicos; no sustituyas NaN por
+   valores arbitrarios solo para que pase la comprobacion.
+4) Carga tus tablas y ejes en cfg.model.parameters.BR_FORCE_* y BR_DRAG_*.
+5) Cuando esten los datos:
+
+   cfg = br_configurar();
+   [cfg,informe] = br_preparar_modelo(cfg);
+   open_system(cfg.model.prepared_path);
+
+6) Revisa la COPIA, las unidades, conexiones, limite vectorial, dominio LUT
+   y modelo electrico. Despues, y solo despues de esa revision:
+
+   cfg.model.ready_confirmed = true;
+   br_auditar_modelo(cfg,true);
+   resultados = br_ejecutar(cfg,'buscar');
+
+La bandera ready_confirmed es una confirmacion tecnica de datos preparados,
+no una aprobacion de seguridad ni una prueba de que el modelo sea correcto.
+
+br_preparar_modelo no compila la planta ni rellena las tablas. Si ya existe
+una copia de trabajo, no la pisa. Para cambiar opciones de instrumentacion
+(discretizacion, antiwindup, conexion, etc.), usa otra model.work_dir y un
+prepared_path coherente, o archiva deliberadamente la copia anterior.
+
+Si quieres verificar solo la logica informatica:
+
+   addpath('tests');
+   ejecutar_pruebas(false);    % calculos sinteticos, sin Simulink
+   ejemplo = br_demo();        % campana sobre TRAZAS FICTICIAS
+
+br_demo NO representa el motor. Sus constantes y ganancias no se deben
+copiar a la bancada. Sus resultados se guardan en resultados_DEMO.
+
+3. LAS VARIABLES QUE DEBES COMPLETAR
+----------------------------------
+Grupos principales en br_configurar.m:
+
+cfg.gains.theory
+   Vector [KD_P KD_I KQ_P KQ_I KV_P KV_I] calculado teoricamente.
+   Las ganancias Ki son por segundo, no Ki*Ts.
+cfg.gains.lower_factor / upper_factor
+   Por defecto 0.8 y 1.2: caja de +/-20%, HIPOTESIS de busqueda editable.
+   Admiten un factor por ganancia. La busqueda no abandona esos limites.
+cfg.gains.active
+   true(1,6): ajuste conjunto. [0 0 0 0 1 1]: solo PI de velocidad.
+   Una ganancia teorica cero debe estar inactiva. No se divide por cero.
+
+cfg.eval.length
+   Longitud util del booster [m]. No es periodo electrico ni longitud sensor.
+cfg.eval.x_start
+   Posicion absoluta donde empieza el tramo que se evalua [m].
+cfg.eval.v_target
+   Velocidad deseada [m/s]; convertir km/h dividiendo por 3.6.
+cfg.eval.speed_band_abs / speed_band_rel
+   Tolerancia absoluta [m/s] y relativa. Se utiliza la MAYOR de ambas.
+   El 2% inicial es ilustrativo y debe ser revisado.
+cfg.eval.settle_hold
+   Tiempo minimo continuo de permanencia en banda [s].
+
+cfg.limits.current_peak
+   [Ia_max Ib_max Ic_max] [A pico reales], establecidos por motor, electronica
+   y cableado. Los 150/200 A nominales de los TAMURA NO determinan este limite.
+cfg.limits.voltage_dq
+   Modulo maximo de tension d-q [V]. NO es directamente la tension del bus DC.
+   Convertir del bus al limite del modulador con la convencion de Clarke/Park
+   y topologia que finalmente useis. Actualmente es un inversor equivalente.
+cfg.limits.current_rms / current_i2t
+   Opcionales, por fase [A RMS] y [A^2*s] sobre el tramo completo. No son un
+   modelo de temperatura, una curva tiempo-corriente ni limites termicos
+   instantaneos. NaN los desactiva.
+cfg.limits.overspeed / acceleration
+   Opcionales: [m/s] y [m/s^2]. El limite de aceleracion es absoluto.
+
+cfg.cost.scales.v / i / u
+   Escalas fijas y positivas para normalizar velocidad, corriente y tension.
+   Mantenerlas iguales al comparar candidatos, filtros y escenarios.
+   No normalizar cada corrida por su propio pico: esconderia empeoramientos.
+
+cfg.model.parameters
+   R, L y masa reales: Resistencia, INDUC, m. v0 y x0_model son condiciones
+   iniciales fisicas. x0_sick es origen del contador, no ubicacion del sensor.
+   BR_IQ_MIN/MAX son limites de referencia iq; no sustituyen el limite de fase.
+   BR_GEOMETRY_DENOMINATOR conserva pi*mod(x/denominador,2). Confirmar si la
+   distancia antigua 0.096 es N-S u otra magnitud antes de asignarla.
+   V_ADC_min/max y paso_cuantizacion_I estan en VOLTIOS en esta version.
+   Ts_corriente y Ts_velocidad en segundos; retardos discretos en muestras.
+   Los periodos/filtros SICK iniciales son hipotesis de desarrollo.
+
+cfg.model.stop_time / max_step
+   Horizonte maximo [s] y paso maximo del solver [s]. La parada espacial
+   detiene antes una corrida que llegue al final. El horizonte sigue siendo
+   necesario para corridas que no lo alcanzan. El paso debe resolver picos
+   electricos; no se debe escoger solo en funcion del muestreo SICK.
+
+Tablas requeridas:
+   BR_FORCE_TABLE: [numel(BR_FORCE_FP),numel(BR_FORCE_I),numel(BR_FORCE_PHASE)]
+   BR_DRAG_TABLE:  [numel(BR_DRAG_V),numel(BR_DRAG_GAP)]
+   En la copia actual FP cubre [0,2]; fase [0,2*pi] rad. Confirmar convenio.
+   I en A, V de drag en m/s; airgap y su eje en la misma unidad.
+   Las LUT rechazan entradas fuera de rango. Un caso fuera del dominio
+   caracterizado no debe presentarse como una prediccion fisica fiable.
+
+4. CRITERIOS OBLIGATORIOS Y COSTE
+-------------------------------
+Primero se decide si un ensayo cumple las restricciones. Despues se ordenan
+los que cumplen por su coste. Ningun peso permite comprar una sobrecorriente
+a cambio de llegar antes. No hay una penalizacion finita que haga aceptable
+una violacion de un requisito marcado como obligatorio.
+
+Velocidad antes del 50%:
+   banda = max(banda_abs, banda_rel*abs(v_obj));
+   x_lim = x_start + 0.50*longitud;
+
+Se busca el INICIO de un intervalo continuo dentro de esa banda, cuya
+duracion sea al menos settle_hold. Por defecto, debe mantenerse en banda
+hasta terminar el tramo (hold_to_end=true). La entrada en banda debe suceder
+antes o en x_lim; el periodo de confirmacion puede acabar despues de x_lim.
+Un cruce momentaneo seguido de oscilacion no cuenta. Se interpolan los cruces
+de posicion y de banda, sin confundir mitad del recorrido con mitad del tiempo.
+
+El evaluador observa la velocidad REAL de planta para decidir cumplimiento.
+La medida del SICK se registra aparte: de lo contrario, sesgo o congelacion
+de un sensor podrian parecer un buen seguimiento aunque el pod vaya mal.
+Lo mismo se hace con corrientes reales y d/q diagnosticadas con angulo real.
+
+Una corrida incompleta, con NaN/Inf, error de simulacion o registro necesario
+ausente, nunca puede ganar. Se registra su motivo. Si el recorrido queda
+incompleto pero hay datos fisicos, se conservan los picos/RMS/I2t observados;
+no alcanzar la velocidad y exceder corriente son conclusiones diferentes.
+
+Coste adimensional:
+   J = wv*Jv + wf*Jfinal + wd*Jid + wq*Jiq
+       + wu*Ju + wdu*Jvariacion + wK*Jganancias.
+
+   Jv  = (1/T) integral ((v-vref)/v_escala)^2 dt.
+   Jid = (1/T) integral ((id-idref)/I_escala)^2 dt.
+   Jiq = (1/T) integral ((iq-iqref)/I_escala)^2 dt.
+   Ju  = (1/T) integral (vd_apl^2+vq_apl^2)/U_escala^2 dt.
+   Jfinal = ((v_final-v_obj)/v_escala)^2.
+   Jganancias = media(log(K/K_teoria)^2), con ceros inactivos tratados aparte.
+   Jvariacion = suma ||Delta u_dq|| / U_escala (variacion total, no energia).
+
+Los pesos son decisiones de diseno iniciales, no resultados de optimizacion.
+Ju mide esfuerzo cuadratico de tension: NO consumo electrico real. Para
+energia real harian falta tension/corriente coherentes y modelo de inversor.
+Si solo interesa el objetivo terminal, se puede poner weights.speed=0;
+la llegada antes del 50%, la permanencia y los limites siguen obligatorios.
+Si faltan referencias d/q deliberadamente, desactivar sus pesos y declarar
+que no se esta evaluando ese seguimiento. La instrumentacion ya los registra.
+
+El modulo de la tension pedida antes de limitar puede superar el disponible:
+eso se registra como saturacion, no como sobretension aplicada. La restriccion
+fisica compara la tension aplicada equivalente despues del limitador.
+
+5. COMO EVITA UNA MALLA DE 55.000 SIMULACIONES
+-------------------------------------------
+No utiliza una rejilla cartesiana exhaustiva de seis ganancias, filtros y
+decenas de incertidumbres. La version por defecto hace:
+  A. 48 candidatos nominales, incluyendo teoria exacta en cada filtro.
+  B. Conserva 8; prueba al menos 24 escenarios (extremos + combinaciones).
+  C. Prueba 12 candidatos adicionales cerca de los mejores, en la misma caja.
+  D. Conserva 3 y los prueba en 48 escenarios nuevos.
+  E. Congela una recomendacion y realiza 300 ensayos IID NUEVOS.
+  F. 16 o mas casos graves por finalista + 24 propuestas adversariales.
+
+Con pocos parametros activos, esto supone aproximadamente 1.092 corridas
+como maximo, antes de reutilizar resultados; aumenta con el numero de
+extremos obligatorios. br_planificar calcula el numero exacto presupuestado
+para tu configuracion. No promete un tiempo: depende de la planta/solver.
+
+El limite duro inicial es 1.600 corridas y 7.200 segundos. El tiempo se
+comprueba ENTRE simulaciones; no cancela una simulacion atascada a mitad.
+Establecer StopTime, tolerancias y dominio fisico evita casos interminables.
+Si se supera el presupuesto, se guardan los avances y se puede reanudar.
+
+Los resultados se guardan por candidato/escenario. Al reanudar se compara
+contenido de modelo, codigo y configuracion; un cambio de planta o criterios
+no puede reutilizar silenciosamente puntuaciones antiguas. Se permite ampliar
+presupuesto sin perder resultados. Cambios fisicos requieren otra carpeta de
+resultados o resume=false. Las LUT no se duplican en cada registro de ensayo.
+
+Fast Restart y ejecucion paralela NO estan activados en esta version. Es una
+decision deliberada: algunos ensayos cambian periodos/longitudes estructurales.
+fast_restart=true da un error explicito, no una falsa promesa de aceleracion.
+La reduccion principal viene del presupuesto y de las etapas de seleccion.
+
+6. INCERTIDUMBRE, MONTE CARLO Y PEOR CASO
+--------------------------------------
+cfg.uncertainty contiene rangos OPERATIVOS. Para cada entrada rellenar:
+   enabled, nominal, lower, upper, distribution; sigma si truncnormal.
+Los valores son absolutos en la unidad de la variable, no factores salvo que
+esa variable se haya definido precisamente como factor. Ejemplo de uso con
+la tolerancia que finalmente confirmeis:
+
+   j = find(strcmp({cfg.uncertainty.binding},'Resistencia'));
+   R0 = cfg.model.parameters.Resistencia;
+   cfg.uncertainty(j).enabled = true;
+   cfg.uncertainty(j).nominal = R0;
+   cfg.uncertainty(j).lower = R0*(1-tolerancia_R);
+   cfg.uncertainty(j).upper = R0*(1+tolerancia_R);
+
+No variar Ld/Lq en esta planta RL pensando que cambia INDUC. La auditoria
+rechaza incertidumbres que no consume ningun bloque/derivado reconocido.
+
+Tres herramientas complementarias:
+
+1) LHS (Latin Hypercube): cubre intervalos sin multiplicar todas las
+   combinaciones. Las muestras no son IID. Sus porcentajes de exito y CVaR
+   son indicadores del conjunto ensayado, no cotas binomiales de fiabilidad.
+2) Monte Carlo IID: muestras nuevas independientes de la distribucion
+   configurada. Se utiliza DESPUES de congelar la recomendacion.
+3) Casos dirigidos y adversario: extremos individuales, esquinas seleccionadas,
+   acumulacion de fallos y busqueda de combinaciones mas perjudiciales.
+   Se informa del peor caso ENCONTRADO, no del maximo global demostrado.
+
+Distribuciones: uniforme, triangular o normal truncada. La nominal es la
+moda de triangular y la media previa al truncamiento de truncnormal. Los
+retardos en muestras admiten integer=true. Las fases del ruido tienen semillas
+diferentes, pero cada candidato usa las mismas semillas por escenario para
+compararlo justamente. Las etapas de seleccion y test usan semillas distintas.
+
+Si hay parametros correlacionados, sampling.correlation representa una
+correlacion GAUSSIANA LATENTE aplicada mediante copula en IID. No es
+automaticamente la correlacion Pearson final de variables truncadas.
+Con correlacion, elegir training_method='iid'. El codigo rechaza LHS
+correlacionado en vez de presentarlo falsamente como un LHS exacto.
+
+sampling.accept puede ser una funcion .m con nombre que reciba values y
+devuelva true/false por validez fisica. En IID se muestrea por rechazo: la
+poblacion pasa a estar CONDICIONADA a esa region admisible. En LHS/extremos,
+una combinacion invalida da error para revisar los rangos. No se borra a
+posteriori una simulacion que ha fallado porque empeora los resultados.
+Para reanudacion reproducible usa callbacks .m con nombre, no closures.
+
+No se deduce una distribucion de ruido a partir de una especificacion maxima
+de catalogo. distribution_confirmed debe reflejar una hipotesis explicita y
+revisada. Si se desconoce, puedes estudiar cobertura por rangos con mc.n=0.
+
+7. QUE SIGNIFICA LA COTA ESTADISTICA
+----------------------------------
+Para una recomendacion congelada y N pruebas IID de distribucion fijada,
+br_binomial calcula la cota superior unilateral exacta Clopper-Pearson.
+Con cero incumplimientos, la cota a confianza 1-alpha es:
+
+   p_upper = 1 - alpha^(1/N).
+
+Con N=300 y confianza95%, cero incumplimientos dan aproximadamente 0.994%.
+No significa probabilidad nula de fallo ni cobertura de todos los errores
+posibles; se limita a la distribucion, modelo y criterios declarados.
+La cifra N se fija antes de ver los resultados. No se aplica esta formula
+a LHS ni se sigue repitiendo el test hasta obtener una tanda favorable.
+
+Si falla el test, el programa NO cambia retrospectivamente de ganador para
+ocultar el resultado. Un nuevo ajuste requiere un nuevo conjunto de test.
+Los errores de simulacion/registro cuentan como no cumplimiento y se
+identifican aparte; no se eliminan para mejorar la tasa.
+
+8. FALLOS GRAVES ACUMULADOS (WORST WORST CASE)
+-------------------------------------------
+cfg.stress.ranges define un dominio SEVERO, separado del rango operativo.
+cfg.stress.faults habilita eventos temporales, un evento por tipo y canal:
+
+ - bias: anade error (A por fase o m/s).
+ - scale: multiplica por factor (escalar o tres factores para corriente).
+ - dropout: fuerza una lectura a magnitude; 0 es perdida simulada a cero.
+ - stuck: congela la ultima lectura; magnitude no se utiliza.
+ - delay: retrasa ceil(magnitude/Ts) muestras; magnitude en segundos.
+
+start/duration estan en segundos. Para corriente se admiten errores diferentes
+por fase. El retardo es comun al canal. Activacion al siguiente hit de muestreo.
+El orden es retardo -> escala -> sesgo -> congelacion -> perdida: si la lectura
+se pierde a cero, ese reemplazo domina durante su ventana. No se finge que un
+sesgo sigue siendo observable por encima de una senal sustituida.
+
+Se prueban: sin fallos, cada fallo solo, todos juntos, parametros severos
+en extremos y combinaciones adicionales con todos los fallos activos.
+El adversario parte del peor caso encontrado, conserva semillas y explora
+limites/vecindad/reinicios dentro del dominio severo con presupuesto fijo.
+La seleccion probabilistica y este stress dirigido no se mezclan en una
+supuesta probabilidad comun.
+
+En un fallo masivo puede ser imposible mantener velocidad. El informe da
+metrics.safety_ok (limites observados) separado de performance_ok y complete.
+safety_ok no demuestra parada segura: este paquete no inventa ni certifica
+un supervisor de seguridad, protecciones de potencia o logica de emergencia.
+El dropout es un modelo de lectura, no de averia completa del bus ni de un
+cortocircuito del inversor. Esas averias necesitan esos subsistemas fisicos.
+
+9. RESULTADOS Y GRAFICAS
+-----------------------
+resultados/campana/resumen.mat contiene out:
+  out.ranking: lista de finalistas con restricciones, media, CVaR y peor coste.
+  out.recommendations.robusta: menor coste robusto ENTRE factibles.
+  out.recommendations.cercana_teoria: menor distancia a los PI teoricos.
+  out.recommendations.rapida: menor peor fraccion de llegada.
+  out.recommendations.menor_esfuerzo: menor esfuerzo cuadratico de tension.
+  out.recommendations.pareto: alternativas no dominadas en criterios elegidos.
+  out.montecarlo: cota IID de la recomendacion congelada.
+  out.stress: respuestas a fallos graves y busqueda adversarial.
+
+Coste robusto inicial = 0.4*media + 0.4*CVaR_peor10% + 0.2*peor.
+Estos pesos son editables. Se exige cumplir TODOS los escenarios operativos
+evaluados para recomendar; las restricciones preceden a este coste.
+La comparacion final incluye tambien los casos de entrenamiento, no solo
+la validacion nueva. Un candidato nominal bueno que falla con incertidumbre
+no pasa por tener una media baja.
+
+ranking.csv permite comparar las seis ganancias, filtro, fraccion de llegada,
+margenes electricos, fallos y costes sin abrir todas las trazas.
+Cada archivo de corrida guarda candidato, escenario, semilla, resultado,
+motivo y, por defecto, señales. Con keep_traces='none' ahorras disco, pero
+deberas reproducir el caso para recuperar su grafica.
+
+   br_graficar_ensayo(resultados.stress(1).worst_trace);
+   br_graficar_ensayo(resultados.montecarlo.worst_trace);
+   [r,s,meta] = br_reproducir(ruta_del_ensayo);
+
+Las graficas muestran v(t), v(x) con la frontera50%, corrientes por fase y
+tension pedida/aplicada equivalente. Los picos mantienen sus muestras
+originales. Solo referencias/variables declaradas constantes o ZOH se
+retienen explicitamente hasta el tiempo final; no se extrapola corriente.
+
+10. VARIANTES DE DISEÑO INCLUIDAS
+-------------------------------
+A) Teoria pura como referencia: siempre presente en cada filtro.
+B) Ajuste conjunto de seis ganancias dentro de limites elegidos.
+C) Ajuste por lazos: cambiar active; p.ej. velocidad [0 0 0 0 1 1].
+D) Objetivo de seguimiento vs terminal: weights.speed=1 o 0.
+E) Robustez media/CVaR/peor: modificar robust.weights, manteniendo restricciones.
+F) Codigo continuo actual o PI discretos opcionales en una COPIA distinta.
+G) Antiwindup por tracking opcional, con coeficiente Kt=mult*Ki/Kp inicial.
+   No considerar ese coeficiente ajustado ni usar Kp=0 con tracking activo.
+
+Para ajustar lazos de corriente por separado hace falta excitar referencias
+id/iq adecuadas en ese ensayo; bloquear cuatro ganancias no convierte por
+si solo una aceleracion del pod en un ensayo de corriente correctamente diseñado.
+Puedes incorporar ese escenario mediante extra_prepare/extra_input.
+
+Los filtros se comparan con sus parametros actuales. Este paquete selecciona
+modo 0..3 junto con PI, pero NO optimiza a la vez fc,N_FIR,alpha,beta.
+Para comparar otras frecuencias/ventanas ejecuta otra campana con la nueva
+configuracion; no mezcles resultados con datos distintos. Se evita asi una
+explosion innecesaria de dimensiones mientras faltan datos reales.
+
+11. LIMITES DE INTERPRETACION
+---------------------------
+- Una funcion de coste baja no demuestra estabilidad robusta matematica.
+- El mejor candidato es el mejor ENTRE los candidatos/casos examinados;
+  no se demuestra optimalidad global ni un peor caso global.
+- La planta actual es RL por fase y usa LUT de fuerza; la adecuacion de FEM,
+  inductancia variable, acoplamientos y efectos de borde queda por revisar.
+- El estimador angular y el inversor con SVPWM siguen pendientes. Cambiar
+  esos subsistemas obliga a repetir la seleccion/validacion.
+- El limite dq en esta version actua sobre una orden equivalente continua;
+  no incluye ripple PWM, tiempos muertos ni fallos de semiconductores.
+- Si v0>0 y sensores ya estaban funcionando antes de entrar al booster,
+  conviene modelar prehistoria antes de x_start. El arranque desde estados
+  cero de filtros produce un transitorio diferente al de sensores asentados.
+- No se debe ampliar la caja de ganancias o relajar limites automaticamente
+  para forzar un ganador si los requisitos no son alcanzables.
+
+12. REFERENCIAS TECNICAS
+-----------------------
+Documentacion primaria consultada:
+MathWorks, Robustness and Worst-Case Analysis:
+https://www.mathworks.com/help/robust/worst-case-analysis.html
+MathWorks, setVariable / SimulationInput:
+https://www.mathworks.com/help/simulink/slref/simulink.simulationinput.setvariable.html
+MathWorks, Anti-Windup Control Using PID Controller Block:
+https://www.mathworks.com/help/simulink/slref/anti-windup-control-using-a-pid-controller.html
+MathWorks, timeseries (IsTimeFirst):
+https://www.mathworks.com/help/matlab/ref/timeseries.html
+NIST, limites binomiales exactos:
+https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm
+https://www.itl.nist.gov/div898/software/dataplot/refman2/auxillar/exacbino.htm
+
+La aplicacion concreta de estos conceptos a tu bancada y el diseño del
+coste son decisiones de este paquete; no especificaciones de los fabricantes.
