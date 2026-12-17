@@ -21,6 +21,7 @@ Tramo_bancada = 0.50;        % m
 N_EMS = 1;                  % Una sola unidad (no escalamos la LUT)
 ID_REF = 0;                 % A
 I_max = 90;
+tau_polar_real = 0.096;
 %% 3. GANANCIAS PI DE PRUEBA
 % Planta RL por fase: G(s) = 1/(L*s+R)
 % Ajuste PI orientativo: Kp = L*wc, Ki = R*wc
